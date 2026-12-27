@@ -66,7 +66,7 @@ class Expander {
         var root: Throwable = error
         while (root.cause != null && root.cause !== root) root = root.cause!!
         val frames = root.stackTrace.take(4).joinToString(" < ") { "${it.className}.${it.methodName}" }
-        runCatching { android.util.Log.w("BookahExpander", "$stage failed: ${error.javaClass.name}, root ${root.javaClass.name} at $frames") }
+        runCatching { Diagnostics.log("BookahExpander", "$stage failed: ${error.javaClass.name}, root ${root.javaClass.name} at $frames") }
     }
 
     /** Drops parsed objects that are no longer in the store. */

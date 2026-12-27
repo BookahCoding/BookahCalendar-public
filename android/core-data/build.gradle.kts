@@ -3,7 +3,9 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// src/main holds what the phone and the Windows program share; src/phone only what needs Android.
 android {
+    sourceSets { named("main") { kotlin.directories.add("src/phone/kotlin") } }
     namespace = "dev.bookah.calendar.data"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
     defaultConfig { minSdk = libs.versions.android.minSdk.get().toInt() }

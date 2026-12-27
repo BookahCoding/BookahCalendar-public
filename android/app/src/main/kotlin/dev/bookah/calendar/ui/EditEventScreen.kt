@@ -1,6 +1,6 @@
 package dev.bookah.calendar.ui
 
-import androidx.activity.compose.BackHandler
+import dev.bookah.calendar.platform.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,7 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import dev.bookah.calendar.platform.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,7 +76,7 @@ import dev.bookah.calendar.data.RepeatEnd
 import dev.bookah.calendar.data.RepeatFreq
 import dev.bookah.calendar.data.RepeatRule
 import dev.bookah.calendar.data.RepeatWriter
-import androidx.compose.ui.res.pluralStringResource
+import dev.bookah.calendar.platform.pluralStringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import java.time.DayOfWeek
@@ -102,6 +102,12 @@ private data class Initial(
 )
 
 private fun initialFor(editor: Editor, state: UiState, zone: ZoneId): Initial = when (editor) {
+    is Editor.Copy -> {
+        val from = initialFor(Editor.Existing(editor.event, editor.reminders), state, zone)
+        val writable = state.calendars.filter { it.source == Source.Nextcloud && it.editable && it.kind.holdsEvents }
+        // into the same calendar when it takes events, otherwise (a feed, a shared one) into the first that does
+        from.copy(calendarId = (writable.firstOrNull { it.id == from.calendarId } ?: writable.firstOrNull())?.id ?: -1L, colorName = from.colorName.takeIf { it != "?" }.orEmpty())
+    }
     is Editor.New -> {
         // a task-only list would refuse an event: never the default
         val first = state.calendars.firstOrNull { it.source == Source.Nextcloud && it.editable && it.kind.holdsEvents }?.id ?: -1L
@@ -181,7 +187,7 @@ fun EditEventScreen(
         else EventWhen.Timed(init.start.atZone(zone).toInstant().toEpochMilli(), init.end.atZone(zone).toInstant().toEpochMilli())
     val timeProblem = IcsEdit.validate(whenAt)
 
-    val isNew = editor is Editor.New
+    val isNew = editor !is Editor.Existing
     val rule: RepeatRule? = if (!isNew || repeatFreq.isEmpty()) null else RepeatRule(
         RepeatFreq.valueOf(repeatFreq), repeatEvery, repeatDays.map { DayOfWeek.of(it) }.toSet(),
         when (repeatEnd) { 1 -> RepeatEnd.Until(LocalDate.ofEpochDay(repeatUntil)); 2 -> RepeatEnd.Count(repeatTimes); else -> RepeatEnd.Never },

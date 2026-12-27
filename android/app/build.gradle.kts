@@ -10,7 +10,12 @@ plugins {
 val appVersion = (findProperty("appVersion") as String?)?.removePrefix("v") ?: "0.1.0"
 val releasesRepo = (findProperty("releasesRepo") as String?).orEmpty()
 
+// src/main holds what the phone and the Windows program share; src/phone only what needs Android.
 android {
+    sourceSets {
+        named("main") { kotlin.directories.add("src/phone/kotlin") }
+        named("debug") { kotlin.directories.add("src/sample/kotlin") }      // generated events and a server in memory, for tests
+    }
     namespace = "dev.bookah.calendar"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 

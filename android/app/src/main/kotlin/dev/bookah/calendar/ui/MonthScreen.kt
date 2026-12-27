@@ -27,17 +27,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
+import dev.bookah.calendar.platform.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.bookah.calendar.Go
 import dev.bookah.calendar.R
 import dev.bookah.calendar.UiState
 import dev.bookah.calendar.data.CalendarInfo
@@ -55,22 +59,33 @@ private val NUMBER_ROW = 24.dp
 
 /** Month: 6 rows of 7 rounded tiles, Monday first, swipe sideways for the other months (docs/design-spec.md 2.2). */
 @Composable
-fun MonthScreen(state: UiState, onMenu: () -> Unit, onOpenDay: (LocalDate) -> Unit) {
+fun MonthScreen(state: UiState, onMenu: () -> Unit, onOpenDay: (LocalDate) -> Unit, onGo: (Go.To) -> Unit = {}) {
+    val today = rememberToday(remember { java.time.ZoneId.systemDefault() })
+    var jumping by remember { mutableStateOf(false) }
     val first = state.days.firstOrNull()?.date
     val last = state.days.lastOrNull()?.date
     val firstMonth = first?.let { YearMonth.from(it) } ?: YearMonth.now()
     val monthCount = if (last == null) 1 else (YearMonth.from(last).year * 12 + YearMonth.from(last).monthValue) - (firstMonth.year * 12 + firstMonth.monthValue) + 1
-    val thisMonth = YearMonth.now()
+    val thisMonth = YearMonth.from(today)
     val todayPage = ((thisMonth.year * 12 + thisMonth.monthValue) - (firstMonth.year * 12 + firstMonth.monthValue)).coerceIn(0, monthCount - 1)
     val pager = rememberPagerState(initialPage = todayPage) { monthCount }
     val scope = rememberCoroutineScope()
     val shown = firstMonth.plusMonths(pager.currentPage.toLong())
     val colors = remember(state.calendars) { state.calendars.associateBy { it.id } }
+    fun pageOf(m: YearMonth) = ((m.year * 12 + m.monthValue) - (firstMonth.year * 12 + firstMonth.monthValue)).coerceIn(0, monthCount - 1)
+    OnGo(state) { to ->
+        when (to) {
+            Go.Today -> pager.animateScrollToPage(todayPage)
+            is Go.Step -> pager.animateScrollToPage((pager.targetPage + to.pages).coerceIn(0, monthCount - 1))
+            is Go.Date -> { pager.scrollToPage(pageOf(YearMonth.from(to.date))); onOpenDay(to.date) }
+        }
+    }
+    if (jumping) JumpDialog(state, if (shown == thisMonth) today else shown.atDay(1), onPick = { onGo(Go.Date(it)) }, onDismiss = { jumping = false })
 
     Column(Modifier.fillMaxSize().safeDrawingPadding().background(MaterialTheme.colorScheme.background)) {
         AppTopBar(
-            title = shown.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) + " " + shown.year, back = false, onNav = onMenu,
-            actions = { TextButton({ scope.launch { pager.animateScrollToPage(todayPage) } }) { Text(stringResource(R.string.today)) } },
+            title = shown.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) + " " + shown.year, back = false, onNav = onMenu, onTitle = { jumping = true },
+            actions = { PageButtons(onGo); TextButton({ scope.launch { pager.animateScrollToPage(todayPage) } }) { Text(stringResource(R.string.today)) } },
         )
         SyncStatusLine(state)
         HorizontalPager(pager, Modifier.fillMaxSize(), key = { it }) { page ->
@@ -79,7 +94,7 @@ fun MonthScreen(state: UiState, onMenu: () -> Unit, onOpenDay: (LocalDate) -> Un
                 // the month's picture above the grid, shorter than the Schedule's so the six rows keep their room
                 MonthBanner(pageMonth.month, "", height = 56.dp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp), showTitle = false)
                 WeekdayHeader(state)
-                CappedFontScale(1.15f) { MonthGrid(pageMonth, state, colors, onOpenDay) }
+                CappedFontScale(1.15f) { MonthGrid(pageMonth, state, colors, today, onOpenDay) }
             }
         }
     }
@@ -99,8 +114,7 @@ private fun WeekdayHeader(state: UiState) {
 }
 
 @Composable
-private fun MonthGrid(month: YearMonth, state: UiState, colors: Map<Long, CalendarInfo>, onOpenDay: (LocalDate) -> Unit) {
-    val today = remember { LocalDate.now() }
+private fun MonthGrid(month: YearMonth, state: UiState, colors: Map<Long, CalendarInfo>, today: LocalDate, onOpenDay: (LocalDate) -> Unit) {
     val gridStart = month.atDay(1).with(java.time.temporal.TemporalAdjusters.previousOrSame(state.prefs.weekStart))
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 2.dp)) {
         val tileHeight: Dp = maxHeight / 6
@@ -130,8 +144,8 @@ private fun DayTile(
     // what a screen reader says for the tile: the date and how many events and tasks, not the chips one by one (they are on the day page)
     val spoken = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL).format(date).let { d ->
         val ev = if (events.isEmpty() && tasks.isNotEmpty()) d
-            else if (events.isEmpty()) stringResource(R.string.month_tile_empty, d) else androidx.compose.ui.res.pluralStringResource(R.plurals.month_tile_events, events.size, d, events.size)
-        if (tasks.isEmpty()) ev else ev + ", " + androidx.compose.ui.res.pluralStringResource(R.plurals.month_tile_tasks, tasks.size, tasks.size)
+            else if (events.isEmpty()) stringResource(R.string.month_tile_empty, d) else dev.bookah.calendar.platform.pluralStringResource(R.plurals.month_tile_events, events.size, d, events.size)
+        if (tasks.isEmpty()) ev else ev + ", " + dev.bookah.calendar.platform.pluralStringResource(R.plurals.month_tile_tasks, tasks.size, tasks.size)
     }
     Column(
         modifier.fillMaxSize().padding(1.5.dp).clip(RoundedCornerShape(12.dp))

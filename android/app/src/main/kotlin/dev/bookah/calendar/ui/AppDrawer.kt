@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
@@ -17,7 +18,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import dev.bookah.calendar.platform.stringResource
 import androidx.compose.ui.unit.dp
 import dev.bookah.calendar.R
 import dev.bookah.calendar.UiState
@@ -34,7 +35,12 @@ import dev.bookah.calendar.design.ChipColor
 fun AppDrawer(
     state: UiState, onView: (ViewMode) -> Unit, onRefresh: () -> Unit, onToggle: (Long, Boolean) -> Unit, onSettings: () -> Unit, onTasks: () -> Unit = {},
 ) {
-    ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    @Composable fun Sheet(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+        val back = MaterialTheme.colorScheme.surfaceContainerLow
+        if (LocalSidebar.current) androidx.compose.material3.PermanentDrawerSheet(Modifier.width(272.dp), drawerContainerColor = back, content = content)
+        else ModalDrawerSheet(drawerContainerColor = back, content = content)
+    }
+    Sheet {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
             // our name on a strip of the month's artwork (docs/design-spec.md 2.5)
             MonthBanner(java.time.LocalDate.now().month, "BookahCalendar", height = 84.dp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))

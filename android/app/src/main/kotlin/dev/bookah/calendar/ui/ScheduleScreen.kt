@@ -22,19 +22,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
+import dev.bookah.calendar.platform.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.bookah.calendar.DayItems
+import dev.bookah.calendar.Go
 import dev.bookah.calendar.R
 import dev.bookah.calendar.UiState
 import dev.bookah.calendar.data.CalendarInfo
@@ -48,22 +51,33 @@ import java.util.Locale
 /** Schedule: a vertical list of days; each day has a date column and full-width event cards (docs/design-spec.md 2.4). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScheduleScreen(state: UiState, onMenu: () -> Unit, onRefresh: () -> Unit, onOpenEvent: (Instance) -> Unit, onOpenTask: (TaskItem) -> Unit, onTick: (TaskItem) -> Unit = {}) {
+fun ScheduleScreen(state: UiState, onMenu: () -> Unit, onRefresh: () -> Unit, onOpenEvent: (Instance) -> Unit, onOpenTask: (TaskItem) -> Unit, onTick: (TaskItem) -> Unit = {}, onGo: (Go.To) -> Unit = {}) {
+    var jumping by remember { mutableStateOf(false) }
     val zone = remember { ZoneId.systemDefault() }
     // follows the clock: back in the app the next morning, today's pill and "late" move on
     val today = rememberToday(zone)
     // "late" for a task is judged against this moment (recomputed whenever the days are loaded again or the date changes)
     val now = remember(state.days, today) { System.currentTimeMillis() }
     val colors = remember(state.calendars) { state.calendars.associateBy { it.id } }
-    val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val todayIndex = state.days.indexOfFirst { it.date == today }.coerceAtLeast(0)
-    // open on today once the first days arrive
-    LaunchedEffect(state.days.isNotEmpty()) { if (state.days.isNotEmpty()) list.scrollToItem(todayIndex) }
+    // the list is made anew when the days arrive, already on today: it never shows the first day of the range for a moment
+    val list = androidx.compose.runtime.key(state.days.isNotEmpty()) { rememberLazyListState(todayIndex) }
+
+    OnGo(state) { to ->
+        when (to) {
+            Go.Today -> list.animateScrollToItem(todayIndex)
+            is Go.Step -> list.animateScrollToItem((list.firstVisibleItemIndex + 7 * to.pages).coerceIn(0, maxOf(0, state.days.size - 1)))
+            is Go.Date -> state.days.indexOfFirst { it.date == to.date }.takeIf { it >= 0 }?.let { list.scrollToItem(it) }
+        }
+    }
+    // the month of the day at the top, so the title is right after scrolling or jumping
+    val top = state.days.getOrNull(remember(list) { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex } }.value)?.date ?: today
+    if (jumping) JumpDialog(state, top, onPick = { onGo(Go.Date(it)) }, onDismiss = { jumping = false })
 
     Column(Modifier.fillMaxSize().safeDrawingPadding().background(MaterialTheme.colorScheme.background)) {
         AppTopBar(
-            title = today.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) + " " + today.year, back = false, onNav = onMenu,
+            title = top.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) + " " + top.year, back = false, onNav = onMenu, onTitle = { jumping = true },
             actions = { TextButton({ scope.launch { list.animateScrollToItem(todayIndex) } }) { Text(stringResource(R.string.today)) } },
         )
         SyncStatusLine(state)

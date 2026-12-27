@@ -132,7 +132,7 @@ class TaskReader {
             var root: Throwable = error
             while (root.cause != null && root.cause !== root) root = root.cause!!
             val frames = root.stackTrace.take(4).joinToString(" < ") { "${it.className}.${it.methodName}" }
-            runCatching { android.util.Log.w("BookahCalendarTasks","$stage failed: ${error.javaClass.name}, root ${root.javaClass.name} at $frames") }
+            runCatching { Diagnostics.log("BookahCalendarTasks","$stage failed: ${error.javaClass.name}, root ${root.javaClass.name} at $frames") }
         }
     }
 }

@@ -45,6 +45,7 @@ class FakeServer(private val calendars: List<RemoteCalendar>, seed: List<RemoteO
     }
 
     override suspend fun delete(objectHref: String, ifMatch: String) {
+        if (offline) throw java.net.ConnectException("fake server set offline")
         val existing = objects[objectHref] ?: throw CalDavException(404, "gone")
         if (existing.etag != ifMatch) throw PreconditionFailedException()
         objects.remove(objectHref)

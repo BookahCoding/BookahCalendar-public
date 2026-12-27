@@ -73,4 +73,9 @@ class AlarmPlannerTest {
         assertEquals(tomorrow.atStartOfDay(athens).toInstant().toEpochMilli() - 540 * 60_000L, r.triggerAtMs)
         assertTrue(r.allDay)
     }
+
+    @Test fun aReminderKnowsItsEventAndOccurrence() {
+        org.junit.Assert.assertEquals("/cal/a|b/x.ics" to 1_700_000_000_000L, reminderTarget("/cal/a|b/x.ics|1700000000000|15"))
+        org.junit.Assert.assertNull(reminderTarget("test"))
+    }
 }

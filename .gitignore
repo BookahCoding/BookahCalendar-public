@@ -11,3 +11,4 @@ __pycache__/
 spike/out/
 spike/data/
 design-reference/
+/dist/

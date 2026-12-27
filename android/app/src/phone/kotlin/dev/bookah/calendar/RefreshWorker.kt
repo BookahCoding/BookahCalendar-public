@@ -8,9 +8,6 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 
 /**
@@ -19,16 +16,9 @@ import java.util.concurrent.TimeUnit
  * is signed in. Whether HyperOS lets this run on time is measured on the phone, not assumed.
  */
 class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val graph = (applicationContext as BookahApp).graph
-        val session = graph.sessions.load() ?: return@withContext Result.success()
-        graph.syncLock.withLock { graph.sync.sync(graph.apiFactory(session)) }
-        graph.rescheduleReminders()      // the events may have changed while the app was closed
-        graph.feedLock.withLock {
-            val feeds = graph.feeds.load()
-            if (feeds.isNotEmpty()) graph.feedSync.sync(feeds)
-        }
-        Result.success()
+    override suspend fun doWork(): Result {
+        (applicationContext as BookahApp).graph.backgroundRefresh()
+        return Result.success()
     }
 
     companion object {

@@ -8,8 +8,16 @@ English and Greek. Greek: see [README.el.md](README.el.md).
 - Schedule, Month, Day, 3 days and Week views, with search and a weather line above each coming day (optional).
 - Create, edit and delete events, including repeating events ("this event / this and following / all events") and a repeat editor for new events.
 - Phone reminders as exact alarms with Open and Snooze, restored after a restart.
+- Undo after deleting an event, duplicate an event, jump to any date.
+- Sign in through your Nextcloud in the browser, or with an app password.
 - Works from a saved copy when offline; refreshes in the background.
 - 11 colour themes, light, dark or system appearance, large-text and screen-reader support.
+
+## On Windows
+The same app also runs as a Windows program (`BookahCalendar-X.Y.Z-setup.exe` on the [Releases](../../releases) page), with its own sign-in. It installs for your user only and needs no administrator. The installer is not signed, so Windows shows a warning the first time.
+- A menu that stays open beside the calendar on a wide window, and keyboard shortcuts (N or Ctrl+N new event, Ctrl+F search, F5 refresh, 1 to 5 the views).
+- It waits next to the clock when you close the window, so reminders can ring. **They ring only while it is running** (Settings can start it with Windows). Your phone rings too; the PC's reminders can be switched off.
+- Your sign-in is kept encrypted by Windows for your user account.
 
 ## What it does not do
 Events with other people (organiser or attendees) can be deleted after a warning but never edited, because a change could make the server send e-mails to others. There is no Google account sign-in, no analytics, no crash upload.
@@ -28,7 +36,7 @@ gradlew.bat :core-data:testDebugUnitTest :app:testDebugUnitTest :app:assembleDeb
 The tests use generated events only. Some extra tests read real calendar files from a folder named by the environment variable `BOOKAH_PRIVATE_DIR` and skip themselves when it is not set. `tools/release-android.ps1` builds, checks and (only when told to) publishes a signed release; it needs your own signing key in `android/keystore.properties` (not part of the repository).
 
 ## Layout
-`android/` the app (`app`, `core-data`, `design`), `docs/` designs and specs, `tools/` helper scripts.
+`android/` the app (`app`, `core-data`, `design`, and `desktop` for the Windows program, which compiles the same screens), `docs/` designs and specs, `tools/` helper scripts.
 
 ## Licence
 MIT, see [LICENSE](LICENSE). Third-party notices: [docs/CREDITS.md](docs/CREDITS.md) and the in-app licence list. The month artwork and icon are original drawings.

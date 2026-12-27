@@ -22,6 +22,9 @@ sealed interface WriteResult {
     data class Failed(val message: String, val offline: Boolean) : WriteResult
 }
 
+/** What a delete took away: the event's text before it, and its ETag after it (null when the whole event is gone). */
+data class DeletedEvent(val calendarId: Long, val href: String, val ics: String, val etagAfter: String?)
+
 /**
  * Creates, changes and deletes events on the server and keeps the phone's copy in step. The rules (docs/phase-3-design.md 2 and 2b):
  * a new event is refused if its address exists; a change or delete is refused by the server if the event changed since we read it
@@ -78,6 +81,18 @@ class EventWriter(
         val theirs = api.get(href)
         if (theirs == null) { store.deleteObjects(local.calendarId, listOf(href)); return@guard WriteResult.Gone }
         remove(StoredObject(href, local.calendarId, theirs.etag, theirs.ics), theirs.etag)
+    }
+
+    /**
+     * Puts back what a delete took away. A whole event comes back as a new file with the same content (its old address may be kept in the
+     * server's bin); a repeating event that only lost some occurrences gets its old text again, unless it changed since the delete.
+     */
+    suspend fun restore(undo: DeletedEvent): WriteResult = guard {
+        calendarRefusal(StoredObject(undo.href, undo.calendarId, "", undo.ics))?.let { return@guard it }
+        if (undo.etagAfter == null) {
+            val folder = undo.href.substringBeforeLast('/')
+            save(undo.calendarId, "$folder/${newUid()}.ics", undo.ics, ifMatch = null)
+        } else save(undo.calendarId, undo.href, undo.ics, ifMatch = undo.etagAfter)
     }
 
     // ------------------------------------------------------------------------------- repeating events (docs/phase-4-design.md)

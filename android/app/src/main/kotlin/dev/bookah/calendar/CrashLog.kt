@@ -1,20 +1,18 @@
 package dev.bookah.calendar
 
-import android.content.Context
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * A crash log that stays on the phone (nothing is uploaded). It keeps the exception class names and the stack frames,
+ * A crash log that stays on the device (nothing is uploaded). It keeps the exception class names and the stack frames,
  * never the messages: a message can carry a server name or an address.
  */
 object CrashLog {
     private const val MAX_BYTES = 24_000
 
-    fun install(context: Context) {
-        val file = file(context)
+    fun install(file: File) {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching { append(file, describe(error, thread.name)) }
@@ -22,11 +20,11 @@ object CrashLog {
         }
     }
 
-    fun file(context: Context) = File(context.filesDir, "crash.log")
+    fun file(folder: File) = File(folder, "crash.log")
 
-    fun read(context: Context): String = runCatching { file(context).takeIf { it.exists() }?.readText().orEmpty() }.getOrDefault("")
+    fun read(file: File): String = runCatching { file.takeIf { it.exists() }?.readText().orEmpty() }.getOrDefault("")
 
-    fun clear(context: Context) { runCatching { file(context).delete() } }
+    fun clear(file: File) { runCatching { file.delete() } }
 
     internal fun describe(error: Throwable, threadName: String, now: Date = Date()): String {
         val sb = StringBuilder()

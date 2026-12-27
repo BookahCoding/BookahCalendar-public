@@ -1,8 +1,5 @@
 package dev.bookah.calendar.ui
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -69,8 +66,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import dev.bookah.calendar.LocalHost
+import dev.bookah.calendar.platform.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -410,7 +407,7 @@ fun TaskPage(
 ) {
     val zone = ZoneId.systemDefault()
     val locale = rememberTexts().locale
-    val context = LocalContext.current
+    val host = LocalHost.current
     var missing by remember(task.key) { mutableStateOf(false) }
     var picking by remember(task.key) { mutableStateOf(false) }
     val today = LocalDate.now(zone)
@@ -463,7 +460,7 @@ fun TaskPage(
             // a task without a date that cannot be ticked here may still be given a day (a parent with open subtasks, for example)
             if (movable && editability != TaskEditability.Editable) PickDayPageButton(enabled = !writing) { picking = true }
             moveHint(movability, editability)?.let { Text(stringResource(it), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            OutlinedButton({ missing = !openTaskInBookahTasks(context, task.uid, calendar?.href) }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.task_open_in_tasks)) }
+            OutlinedButton({ missing = !host.openTask(task.uid, calendar?.href) }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.task_open_in_tasks)) }
             if (missing) Text(stringResource(R.string.task_tasks_missing), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -537,6 +534,9 @@ fun TaskBarHost(bar: TaskBar?, undoSaving: Boolean, onUndo: () -> Unit, onDismis
             val locale = rememberTexts().locale
             Text(stringResource(R.string.task_moved_bar, DateTimeFormatter.ofPattern("EEE d MMM", locale).format(bar.date)))
         }
+        is TaskBar.EventDeleted -> Snackbar(spoken, action = { BarButton(R.string.task_undo, onUndo) }, containerColor = barColor, contentColor = onBar) {
+            Text(stringResource(R.string.event_deleted_bar))
+        }
         is TaskBar.Message -> Snackbar(spoken, action = { BarButton(R.string.event_ok) { onDismiss(bar.id) } }, containerColor = barColor, contentColor = onBar) {
             Text(
                 stringResource(
@@ -564,49 +564,16 @@ fun TaskBarHost(bar: TaskBar?, undoSaving: Boolean, onUndo: () -> Unit, onDismis
 /** The task's link: only a web address is offered as a link (opens in the browser); anything else is shown as text. */
 @Composable
 private fun TaskLink(url: String) {
-    val context = LocalContext.current
+    val host = LocalHost.current
     val web = url.startsWith("https://", true) || url.startsWith("http://", true)
     Text(
         url, fontSize = 16.sp, color = if (web) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         textDecoration = if (web) TextDecoration.Underline else null, maxLines = 3, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .then(if (web) Modifier.clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } } else Modifier)
+            .then(if (web) Modifier.clickable { host.openLink(url) } else Modifier)
             .padding(vertical = 12.dp),
     )
 }
-
-/**
- * Opens this one task in BookahTasks with its link ([dev.bookah.calendar.bookahTasksLink]: the task's UID and its list's href). The link is
- * given to BookahTasks only (setPackage). The list's href holds the Nextcloud user name, so it is put in the link only when the installed
- * BookahTasks is signed with BookahTasks' own release certificate ([bookahTasksIsGenuine]); otherwise the link carries the UID alone. No link
- * (a UID over 1024 characters, a link over 4096) or a BookahTasks without it (an older one): BookahTasks is simply started; false when it is
- * not installed at all. The link is never logged.
- */
-fun openTaskInBookahTasks(context: Context, uid: String, listHref: String?): Boolean {
-    val list = listHref?.takeIf { bookahTasksIsGenuine(context) }
-    val link = dev.bookah.calendar.bookahTasksLink(uid, list)
-    if (link != null) {
-        val view = Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(dev.bookah.calendar.TASKS_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        // ActivityNotFoundException when BookahTasks is missing or has no such link yet: then the plain start below
-        if (runCatching { context.startActivity(view) }.isSuccess) return true
-    }
-    return openBookahTasks(context)
-}
-
-/** Is the installed BookahTasks signed with BookahTasks' release certificate? False when it is missing, signed otherwise (a debug build), or unknown. */
-fun bookahTasksIsGenuine(context: Context): Boolean = runCatching {
-    context.packageManager.hasSigningCertificate(
-        dev.bookah.calendar.TASKS_PACKAGE, dev.bookah.calendar.fingerprintBytes(dev.bookah.calendar.BOOKAH_TASKS_CERT_SHA256),
-        android.content.pm.PackageManager.CERT_INPUT_SHA256,
-    )
-}.getOrDefault(false)
-
-/** Starts BookahTasks. False when it is not installed (or cannot be started): the page then says so instead of crashing. */
-fun openBookahTasks(context: Context): Boolean = runCatching {
-    val launch = context.packageManager.getLaunchIntentForPackage(dev.bookah.calendar.TASKS_PACKAGE) ?: return false
-    context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    true
-}.getOrDefault(false)
 
 private val TASK_TIME = DateTimeFormatter.ofPattern("HH:mm")
 

@@ -4,12 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.platform.LocalContext
+import dev.bookah.calendar.LocalHost
 import androidx.compose.ui.text.style.TextDecoration
 import dev.bookah.calendar.locationUrl
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,7 +39,7 @@ import dev.bookah.calendar.data.ReadOnlyReason
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
+import dev.bookah.calendar.platform.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.bookah.calendar.R
@@ -66,6 +64,8 @@ import java.util.Locale
 fun EventSheet(
     event: Instance, calendar: CalendarInfo?, editability: Editability, busy: Boolean,
     onEdit: () -> Unit, onDelete: (scope: dev.bookah.calendar.data.Scope?, people: Boolean) -> Unit, onDismiss: () -> Unit,
+    /** "Duplicate"; null when there is no calendar to put a copy in. */
+    onCopy: (() -> Unit)? = null,
 ) {
     val zone = ZoneId.systemDefault()
     val texts = rememberTexts()
@@ -82,6 +82,7 @@ fun EventSheet(
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onDismiss) { Icon(Icons.Default.Close, stringResource(R.string.close)) }
             Spacer(Modifier.weight(1f))
+            if (onCopy != null) TextButton(onCopy, enabled = !busy) { Text(stringResource(R.string.event_duplicate)) }
             // editable events (plain or a simple repeating one) get both buttons; an event with other people can only be deleted, after a warning
             if (editability == Editability.Editable || isSeries) IconButton(onEdit, enabled = !busy) { Icon(Icons.Default.Edit, stringResource(R.string.event_edit)) }
             if (editability == Editability.Editable || isSeries || hasPeople) {
@@ -115,7 +116,7 @@ fun EventSheet(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(stringResource(R.string.delete_title)) },
-            text = { Text(stringResource(R.string.delete_body)) },
+            text = { Text(stringResource(R.string.delete_body_undo)) },
             confirmButton = { TextButton({ confirmDelete = false; onDelete(null, false) }) { Text(stringResource(R.string.event_delete), color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton({ confirmDelete = false }) { Text(stringResource(R.string.event_cancel)) } },
         )
@@ -138,12 +139,11 @@ private fun Detail(text: String) = Text(text, fontSize = 16.sp, color = Material
 /** The place of the event as a link: a tap opens it in Google Maps (or the browser). The tap target is at least 48 dp tall. */
 @Composable
 private fun LocationLink(location: String) {
-    val context = LocalContext.current
+    val host = LocalHost.current
     Text(
         location, fontSize = 16.sp, color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
-            // no map app or browser installed: nothing happens, no crash
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(locationUrl(location)))) }
+            host.openLink(locationUrl(location))
         }.padding(vertical = 12.dp),
     )
 }

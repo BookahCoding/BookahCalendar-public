@@ -31,7 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.res.stringResource
+import dev.bookah.calendar.platform.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.bookah.calendar.R
@@ -46,7 +46,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun SearchScreen(state: UiState, onBack: () -> Unit, onOpenEvent: (Instance) -> Unit) {
     val zone = remember { ZoneId.systemDefault() }
-    val today = remember { LocalDate.now(zone) }
+    val today = rememberToday(zone)
     val locale = rememberTexts().locale
     val colors = remember(state.calendars) { state.calendars.associateBy { it.id } }
     var query by rememberSaveable { mutableStateOf("") }

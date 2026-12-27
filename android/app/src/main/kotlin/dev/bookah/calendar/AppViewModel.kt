@@ -1,8 +1,6 @@
 package dev.bookah.calendar
 
-import android.os.SystemClock
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.bookah.calendar.data.CalDavApi
 import dev.bookah.calendar.data.CalDavClient
@@ -45,7 +43,7 @@ enum class Phase { Loading, SignedOut, SignedIn }
 /** A message as a string resource (so it shows in English or Greek) with an optional number. */
 data class UiText(@androidx.annotation.StringRes val id: Int, val arg: Int? = null) {
     @androidx.compose.runtime.Composable
-    fun resolve(): String = if (arg == null) androidx.compose.ui.res.stringResource(id) else androidx.compose.ui.res.stringResource(id, arg)
+    fun resolve(): String = if (arg == null) dev.bookah.calendar.platform.stringResource(id) else dev.bookah.calendar.platform.stringResource(id, arg)
 }
 
 /** Calendar colour given to a new read-only feed (a plain violet; the user's Nextcloud colours stay their own). */
@@ -97,6 +95,10 @@ data class UiState(
     val weatherResults: List<Place>? = null,
     val weatherBusy: Boolean = false,
     val weatherMessage: UiText? = null,
+    /** The sign-in page is open in the browser and the app waits for it. */
+    val browserWaiting: Boolean = false,
+    /** Where the open view should go (another day, one page on or back, today); each has a new number. */
+    val go: Go? = null,
     /** The open event form, or null. */
     val editor: Editor? = null,
     /** A save or delete is in progress. */
@@ -126,6 +128,14 @@ data class UiState(
 
 enum class ViewMode { Schedule, Month, Day, ThreeDays, Week }
 
+/** A move inside the open view, asked for from the top bar, the date picker or the keyboard. */
+data class Go(val id: Long, val to: To) {
+    sealed interface To
+    data object Today : To
+    data class Step(val pages: Int) : To
+    data class Date(val date: LocalDate) : To
+}
+
 /** [UiState.taskSaving] while an undo of a tick is being saved. */
 const val UNDO_SAVING = "undo"
 
@@ -137,6 +147,9 @@ sealed interface Editor {
     /** [startMinutes] = minutes after midnight when the user tapped an hour in a time grid; null = the next full hour (today) or 09:00. */
     data class New(val day: LocalDate, val startMinutes: Int? = null) : Editor
     data class Existing(val event: Instance, val reminders: List<Int>) : Editor
+
+    /** A new event that starts as a copy of [event] (one occurrence of it, without its repeat and without other people). */
+    data class Copy(val event: Instance, val reminders: List<Int>) : Editor
 }
 
 /** A save or delete that the server refused because the event changed meanwhile; kept so the user's choice can be carried out. */
@@ -161,12 +174,14 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
 
     private val feedLock get() = graph.feedLock
     private var loadedVersion = -1L
+    private var loadedDay: LocalDate? = null
     private var session: Session? = null
     private val zone: ZoneId = ZoneId.systemDefault()
 
     fun setTheme(id: String) { viewModelScope.launch { graph.prefs.setTheme(id) } }
     fun setAppearance(a: dev.bookah.calendar.design.Appearance) { viewModelScope.launch { graph.prefs.setAppearance(a) } }
     fun setPureBlack(on: Boolean) { viewModelScope.launch { graph.prefs.setPureBlack(on) } }
+    fun setHourDp(dp: Float) { viewModelScope.launch { graph.prefs.setHourDp(dp) } }
     fun setWeekStart(d: java.time.DayOfWeek) { viewModelScope.launch { graph.prefs.setWeekStart(d) } }
 
     // ------------------------------------------------------------------------------------------ weather (only when a place is set)
@@ -225,7 +240,15 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
                 refreshWeather()
             }
         }
-        viewModelScope.launch { graph.prefs.flow.collect { p -> _state.update { it.copy(prefs = p) } } }
+        viewModelScope.launch {
+            var first = true
+            graph.prefs.flow.collect { p ->
+                // the app opens on the view that was used last
+                val last = if (first) ViewMode.entries.firstOrNull { it.name == p.view } else null
+                first = false
+                _state.update { it.copy(prefs = p, view = last ?: it.view) }
+            }
+        }
         viewModelScope.launch {
             session = graph.sessions.load()
             if (session == null) {
@@ -250,25 +273,70 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
         }
         val candidate = Session(server, user.trim(), password)
         _state.update { it.copy(signingIn = true, signInError = null) }
-        viewModelScope.launch {
-            val report = syncNextcloud(candidate)
-            if (report.error != null && graph.store.calendars().isEmpty()) {
-                _state.update {
-                    it.copy(signingIn = false, signInError = UiText(if (report.offline) R.string.err_unreachable else R.string.err_not_accepted))
-                }
+        viewModelScope.launch { signInWith(candidate) }
+    }
+
+    private var browserJob: kotlinx.coroutines.Job? = null
+
+    /** Opens Nextcloud's own sign-in page in the browser and waits for its answer. */
+    fun signInWithBrowser(serverInput: String) {
+        val server = normalizeServerAddress(serverInput)
+        if (server == null) {
+            _state.update { it.copy(signInError = UiText(R.string.err_address_https)) }
+            return
+        }
+        if (_state.value.signingIn) return
+        _state.update { it.copy(signingIn = true, signInError = null) }
+        browserJob = viewModelScope.launch {
+            val flow = dev.bookah.calendar.data.LoginFlow(graph.http)
+            val found = try {
+                val started = flow.start(server)
+                _state.update { it.copy(browserWaiting = true) }
+                graph.host.openLink(started.page)
+                flow.await(started)
+            } catch (e: java.io.IOException) {
+                _state.update { it.copy(signingIn = false, browserWaiting = false, signInError = UiText(R.string.err_unreachable)) }
+                return@launch
+            } catch (e: dev.bookah.calendar.data.CalDavException) {
+                _state.update { it.copy(signingIn = false, browserWaiting = false, signInError = UiText(R.string.err_no_nextcloud)) }
                 return@launch
             }
-            graph.sessions.save(candidate)
-            session = candidate
-            RefreshWorker.schedule(graph.appContext)
-            _state.update { it.copy(signingIn = false, phase = Phase.SignedIn, lastReport = report) }
-            reload()
+            _state.update { it.copy(browserWaiting = false) }
+            if (found == null) _state.update { it.copy(signingIn = false, signInError = UiText(R.string.err_browser_timeout)) } else signInWith(found)
         }
     }
 
-    fun refresh() {
+    fun cancelBrowserSignIn() {
+        browserJob?.cancel()
+        _state.update { it.copy(signingIn = false, browserWaiting = false) }
+    }
+
+    private suspend fun signInWith(candidate: Session) {
+        val report = syncNextcloud(candidate)
+        if (report.error != null && graph.store.calendars().isEmpty()) {
+            _state.update {
+                it.copy(signingIn = false, signInError = UiText(if (report.offline) R.string.err_unreachable else R.string.err_not_accepted))
+            }
+            return
+        }
+        graph.sessions.save(candidate)
+        session = candidate
+        graph.host.startBackgroundRefresh()
+        refreshedAt = monotonicMs()
+        _state.update { it.copy(signingIn = false, phase = Phase.SignedIn, lastReport = report) }
+        reload()
+    }
+
+    /** When the last refresh started ([monotonicMs]), and the last one that also asked the feeds. */
+    private var refreshedAt = Long.MIN_VALUE / 2
+    private var feedsAt = Long.MIN_VALUE / 2
+
+    /** [feeds] false: only Nextcloud (a quick look when the app comes to the front). */
+    fun refresh(feeds: Boolean = true) {
         val s = session ?: return
         if (_state.value.syncing) return
+        refreshedAt = monotonicMs()
+        if (feeds) feedsAt = refreshedAt
         _state.update { it.copy(syncing = true) }
         refreshWeather()          // a pull to refresh also brings a stale forecast up to date
         viewModelScope.launch {
@@ -276,9 +344,9 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
             _state.update { it.copy(syncing = false, lastReport = report) }
             reload()
             // the feeds after Nextcloud, so the duplicate check sees the fresh copy; a failed feed keeps its old events
-            val synced = feedLock.withLock {
-                val feeds = graph.feeds.load()
-                if (feeds.isNotEmpty()) { io { graph.feedSync.sync(feeds) }; true } else false
+            val synced = feeds && feedLock.withLock {
+                val list = graph.feeds.load()
+                if (list.isNotEmpty()) { io { graph.feedSync.sync(list) }; true } else false
             }
             if (synced) reload()
         }
@@ -291,11 +359,11 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
 
     /** Asks GitHub (the releases repository this build was made with) whether a newer version exists. Only on the button; does nothing in builds without one. */
     fun checkUpdates() {
-        val repo = BuildConfig.RELEASES_REPO
+        val repo = graph.host.releasesRepo
         if (repo.isBlank() || _state.value.updateBusy) return
         _state.update { it.copy(updateBusy = true, updateResult = null) }
         viewModelScope.launch {
-            val r = dev.bookah.calendar.data.UpdateChecker(graph.http).check(repo, BuildConfig.VERSION_NAME)
+            val r = dev.bookah.calendar.data.UpdateChecker(graph.http).check(repo, graph.host.versionName)
             _state.update { it.copy(updateBusy = false, updateResult = r) }
         }
     }
@@ -319,7 +387,7 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
             // one feed change or refresh at a time: a refresh that loaded the list earlier must not undo an add or a remove
             val message = feedLock.withLock {
                 val before = graph.feeds.load()
-                val feed = FeedConfig(java.util.UUID.randomUUID().toString().take(8), name.trim().ifBlank { graph.appContext.getString(R.string.feed_default_name) }, url, FEED_COLOR)
+                val feed = FeedConfig(java.util.UUID.randomUUID().toString().take(8), name.trim().ifBlank { graph.host.text(R.string.feed_default_name) }, url, FEED_COLOR)
                 graph.feeds.save(before + feed)
                 val result = io { graph.feedSync.sync(before + feed) }.last()
                 when (result.status) {
@@ -353,7 +421,32 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
         }
     }
 
-    fun showView(mode: ViewMode) = _state.update { it.copy(view = mode, openDay = null, openEvent = null, openTask = null, tasksOpen = false) }
+    fun showView(mode: ViewMode) {
+        _state.update { it.copy(view = mode, openDay = null, openEvent = null, openTask = null, tasksOpen = false, searchOpen = false, settingsOpen = false) }
+        viewModelScope.launch { graph.prefs.setView(mode.name) }
+    }
+
+    private var goCounter = 0L
+    fun go(to: Go.To) = _state.update { it.copy(go = Go(++goCounter, to), openDay = null) }
+
+    // ------------------------------------------------------------------------------------------ a tapped reminder
+
+    private var wanted: Pair<String, Long>? = null
+
+    /** Opens the event of a tapped reminder; when the events are not loaded yet, as soon as they are. */
+    fun openReminder(key: String) {
+        wanted = reminderTarget(key) ?: return
+        openWanted()
+    }
+
+    private fun openWanted() {
+        val (href, slot) = wanted ?: return
+        val days = _state.value.days
+        if (days.isEmpty()) return
+        wanted = null
+        val e = days.firstNotNullOfOrNull { d -> d.events.firstOrNull { it.objectHref == href && it.originalStart == slot } } ?: return
+        _state.update { it.copy(openEvent = e, openTask = null, searchOpen = false, settingsOpen = false) }
+    }
     fun openDay(date: LocalDate?) = _state.update { it.copy(openDay = date) }
     fun openEvent(event: Instance?) = _state.update { it.copy(openEvent = event) }
     fun openTask(task: TaskItem?) = _state.update { it.copy(openTask = task) }
@@ -394,6 +487,12 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
         _state.update { it.copy(editor = Editor.Existing(e, reminders), saveError = null) }
     }
 
+    /** "Duplicate": the form for a new event, filled in from [e]. Nothing is written before Save. */
+    fun openCopy(e: Instance) {
+        val reminders = graph.store.objectByHref(e.objectHref)?.let { IcsEdit.managedReminderMinutes(it.ics) }.orEmpty()
+        _state.update { it.copy(editor = Editor.Copy(e, reminders), saveError = null) }
+    }
+
     fun closeEditor() = _state.update { it.copy(editor = null, saveError = null) }
     fun dismissNotice() = _state.update { it.copy(notice = null) }
     fun dismissConflict() = _state.update { it.copy(conflict = null) }
@@ -414,9 +513,9 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
     fun deleteEvent(e: Instance, scope: Scope? = null, people: Boolean = false) {
         val occ = Occurrence(e.originalStart, e.start, e.end)
         when {
-            scope != null -> runWrite(PendingWrite(PendingWrite.Kind.Delete, e.objectHref, null, scope, occ)) { it.deleteOccurrence(e.objectHref, e.originalStart, scope) }
+            scope != null -> runWrite(PendingWrite(PendingWrite.Kind.Delete, e.objectHref, null, scope, occ), undoHref = e.objectHref) { it.deleteOccurrence(e.objectHref, e.originalStart, scope) }
             people -> runWrite(PendingWrite(PendingWrite.Kind.Delete, e.objectHref, null, whole = true)) { it.deleteWholeObject(e.objectHref) }
-            else -> runWrite(PendingWrite(PendingWrite.Kind.Delete, e.objectHref, null)) { it.delete(e.objectHref) }
+            else -> runWrite(PendingWrite(PendingWrite.Kind.Delete, e.objectHref, null), undoHref = e.objectHref) { it.delete(e.objectHref) }
         }
     }
 
@@ -474,6 +573,10 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
             is TaskBar.Moved -> runTaskWrite(bar.href, savingKey = UNDO_SAVING, after = { r, page, id -> afterTaskMove(r, true, bar.href, page, bar.date, id) }) {
                 it.clearDay(bar.href, bar.etag, bar.date)
             }
+            is TaskBar.EventDeleted -> {
+                _state.update { it.copy(taskBar = null) }
+                runWrite(null, undo = true) { it.restore(bar.event) }
+            }
             else -> {}
         }
     }
@@ -512,31 +615,58 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
     fun dismissTaskBar(id: Long) = _state.update { if (it.taskBar?.id == id) it.copy(taskBar = null) else it }
 
     /** One write at a time, never in the middle of a sync, off the main thread. */
-    private fun runWrite(pending: PendingWrite?, action: suspend (EventWriter) -> WriteResult) {
+    private fun runWrite(
+        pending: PendingWrite?,
+        /** A delete that can be taken back: the event it deletes. Never for an event with other people (putting it back could send invitations). */
+        undoHref: String? = null,
+        /** This write is such an undo: whatever stops it is said in a dialog, there is no form to say it in. */
+        undo: Boolean = false,
+        action: suspend (EventWriter) -> WriteResult,
+    ) {
         val s = session ?: return
         if (_state.value.saving || _state.value.taskSaving != null) return
         _state.update { it.copy(saving = true, saveError = null) }
         viewModelScope.launch {
-            val result = io { graph.syncLock.withLock { action(EventWriter(graph.store, graph.apiFactory(s))) } }
+            var deleted: dev.bookah.calendar.data.DeletedEvent? = null
+            val result = io {
+                graph.syncLock.withLock {
+                    val before = undoHref?.let { graph.store.objectByHref(it) }
+                    val r = action(EventWriter(graph.store, graph.apiFactory(s)))
+                    if (r is WriteResult.Saved && before != null) deleted = dev.bookah.calendar.data.DeletedEvent(before.calendarId, before.href, before.ics, graph.store.objectByHref(before.href)?.etag)
+                    r
+                }
+            }
+            if (undo && result !is WriteResult.Saved) {
+                _state.update { it.copy(saving = false, notice = UiText(if (result is WriteResult.Failed && result.offline) R.string.undo_offline else R.string.undo_failed)) }
+                reload()
+                return@launch
+            }
             when (result) {
                 is WriteResult.Saved -> {
                     _state.update { it.copy(saving = false, editor = null, openEvent = null, conflict = null) }
                     reload()
+                    deleted?.let { d -> _state.update { it.copy(taskBar = TaskBar.EventDeleted(d, ++barCounter)) } }
                 }
                 is WriteResult.Conflict -> _state.update { it.copy(saving = false, conflict = pending) }
                 WriteResult.Gone -> {
                     _state.update { it.copy(saving = false, editor = null, openEvent = null, conflict = null, notice = UiText(R.string.write_gone)) }
                     reload()
                 }
-                is WriteResult.Refused -> _state.update { it.copy(saving = false, saveError = UiText(R.string.write_refused)) }
-                is WriteResult.Failed -> _state.update { it.copy(saving = false, saveError = UiText(if (result.offline) R.string.write_offline else R.string.write_failed)) }
+                is WriteResult.Refused -> stopped(UiText(R.string.write_refused))
+                is WriteResult.Failed -> stopped(
+                    if (_state.value.editor != null) UiText(if (result.offline) R.string.write_offline else R.string.write_failed)
+                    else UiText(if (result.offline) R.string.task_write_offline else R.string.task_write_failed),
+                )
             }
         }
     }
 
+    /** A write that did not happen: said in the form when one is open, otherwise (a deletion) in a dialog, never dropped silently. */
+    private fun stopped(why: UiText) = _state.update { if (it.editor != null) it.copy(saving = false, saveError = why) else it.copy(saving = false, notice = why) }
+
     fun signOut() {
         viewModelScope.launch {
-            RefreshWorker.cancel(graph.appContext)      // a running background refresh must not refill the cache after sign-out
+            graph.host.stopBackgroundRefresh()      // a running background refresh must not refill the cache after sign-out
             graph.sessions.clear()
             // the encrypted feed addresses go too: the next sign-in must not bring a secret address back silently
             feedLock.withLock { graph.feeds.save(emptyList()) }
@@ -554,7 +684,8 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
         val from = window.first
         val to = window.end
         loadedVersion = graph.store.version()
-        val startedAt = SystemClock.elapsedRealtime()
+        loadedDay = today
+        val startedAt = monotonicMs()
         class Loaded(
             val cals: List<CalendarInfo>, val days: List<DayItems>, val hidden: Int, val tasks: List<TaskItem>, val undated: List<TaskItem>,
             val tickable: Map<String, dev.bookah.calendar.data.TaskEditability>, val movable: Map<String, dev.bookah.calendar.data.TaskEditability>,
@@ -588,10 +719,10 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
             Loaded(cals, attachTasks(groupByDay(instances, from, to, zone), groupTasksByDay(tasks, from, to, zone, java.time.LocalDate.now(zone))), hidden, tasks, undated, tickable, movable)
         }
         val feeds = graph.feeds.load().map { FeedInfo(it.id, it.name) }
-        val now = SystemClock.elapsedRealtime()
+        val now = monotonicMs()
         _state.update {
             // "screen created to events ready" is recorded once, for the first load that has events (a cold start)
-            val cold = it.speed.coldStartMs ?: if (recordCold && loaded.days.any { d -> d.events.isNotEmpty() }) now - BookahApp.screenCreatedAt else null
+            val cold = it.speed.coldStartMs ?: if (recordCold && loaded.days.any { d -> d.events.isNotEmpty() }) now - AppGraph.screenCreatedAt else null
             it.copy(
                 calendars = loaded.cals, days = loaded.days, hiddenDuplicates = loaded.hidden, feeds = feeds,
                 allTasks = loaded.tasks, undatedTasks = loaded.undated, taskEditability = loaded.tickable, taskMovability = loaded.movable,
@@ -600,26 +731,31 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
                 speed = it.speed.copy(coldStartMs = cold, expandMs = now - startedAt),
             )
         }
+        openWanted()
         // the events changed (or were just loaded): the phone's reminder alarms follow them
         viewModelScope.launch { graph.rescheduleReminders() }
     }
 
-    /** Called when the app comes back to the front: a background refresh may have changed the cache while no screen was looking. */
+    /** Called when the app comes back to the front: shows what a background refresh changed meanwhile, then asks the server for news. */
     fun onResume() {
-        if (_state.value.phase == Phase.SignedIn && graph.store.version() != loadedVersion) viewModelScope.launch { reload() }
+        if (_state.value.phase != Phase.SignedIn) return
+        reloadIfStale()
+        val now = monotonicMs()
+        // at most one look a minute; the feeds change rarely and are asked every quarter of an hour
+        if (now - refreshedAt > 60_000L) refresh(feeds = now - feedsAt > 15 * 60_000L)
         refreshWeather()          // only does something when a place is set and the cached forecast is older than 3 hours
+    }
+
+    /** Loads the days again when the cache changed or a new day began since they were loaded. */
+    fun reloadIfStale() {
+        if (_state.value.phase == Phase.SignedIn && loadedDay != null && (graph.store.version() != loadedVersion || loadedDay != LocalDate.now(zone))) viewModelScope.launch { reload() }
     }
 
     /** One Nextcloud sync at a time (the screen and the background worker share the lock): at most one request stream to the server. */
     private suspend fun syncNextcloud(s: Session): SyncReport {
-        val startedAt = SystemClock.elapsedRealtime()
+        val startedAt = monotonicMs()
         val report = io { graph.syncLock.withLock { graph.sync.sync(graph.apiFactory(s)) } }
-        _state.update { it.copy(speed = it.speed.copy(syncMs = SystemClock.elapsedRealtime() - startedAt)) }
+        _state.update { it.copy(speed = it.speed.copy(syncMs = monotonicMs() - startedAt)) }
         return report
-    }
-
-    class Factory(private val graph: AppGraph) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T = AppViewModel(graph) as T
     }
 }

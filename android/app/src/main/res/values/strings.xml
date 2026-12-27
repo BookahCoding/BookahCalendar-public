@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">BookahCalendar</string>
     <string name="sign_in_title">Sign in to Nextcloud</string>
-    <string name="sign_in_hint">Use a separate app password made for this phone (Nextcloud: Settings, Security). You can revoke it there at any time.</string>
+    <string name="sign_in_hint">Use a separate app password made for this device (Nextcloud: Settings, Security). You can revoke it there at any time.</string>
     <string name="field_server">Server address</string>
     <string name="field_user">User name</string>
     <string name="field_password">App password</string>
@@ -10,7 +10,7 @@
     <string name="action_sign_out">Sign out</string>
     <string name="action_refresh">Refresh</string>
     <string name="status_syncing">Syncing…</string>
-    <string name="status_offline">Offline. Showing what is saved on this phone.</string>
+    <string name="status_offline">Offline. Showing what is saved on this device.</string>
     <string name="status_synced">Up to date</string>
     <string name="quiet_day">A quiet day.</string>
     <string name="today">Today</string>
@@ -43,7 +43,7 @@
     <string name="feed_address">Secret iCal address</string>
     <string name="feed_add">Add feed</string>
     <string name="feed_remove">Remove</string>
-    <string name="feed_stored">Address stored encrypted on this phone.</string>
+    <string name="feed_stored">Address stored encrypted on this device.</string>
     <string name="hidden_duplicates">%1$d events from feeds are hidden because Nextcloud already has them.</string>
     <string name="settings_account">Account</string>
     <string name="updates">Updates</string>
@@ -80,7 +80,7 @@
     <!-- messages from the view model -->
     <string name="err_address_https">Enter the address as https://… (the app only talks HTTPS).</string>
     <string name="err_need_both">User name and app password are both needed.</string>
-    <string name="err_unreachable">Could not reach the server. Check the address and that this phone is on the network.</string>
+    <string name="err_unreachable">Could not reach the server. Check the address and that this device is on the network.</string>
     <string name="err_not_accepted">The server did not accept these details.</string>
     <string name="feed_err_address">The address must start with https:// (or webcal://) and have no spaces.</string>
     <string name="feed_added">Added. %1$d events found.</string>
@@ -142,7 +142,7 @@
     <string name="form_calendar">Calendar</string>
     <string name="form_reminders">Reminders</string>
     <string name="form_add_reminder">Add reminder</string>
-    <string name="form_reminder_note">Reminders ring on this phone before the event, also when the app is closed.</string>
+    <string name="form_reminder_note">Reminders ring on this device before the event, also when the app is not on the screen.</string>
     <string name="form_end_before_start">The end is before the start.</string>
     <string name="form_no_calendar">No calendar can be changed right now.</string>
     <string name="form_discard_title">Discard your changes?</string>
@@ -221,7 +221,7 @@
 
     <string name="sync_err_auth">The server did not accept the user name or app password. Sign in again in Settings.</string>
     <string name="sync_err_gone">The server does not allow this or could not find the calendar.</string>
-    <string name="sync_err_other">The last sync did not work. What is saved on this phone is still shown.</string>
+    <string name="sync_err_other">The last sync did not work. What is saved on this device is still shown.</string>
 
     <!-- event colour -->
     <string name="color_title">Colour</string>
@@ -244,7 +244,7 @@
     <string name="search_hint">Search events</string>
     <string name="search_clear">Clear</string>
     <string name="search_prompt">Type a word from a title, place or note. Coming events come first.</string>
-    <string name="search_none">No events found in the months saved on this phone.</string>
+    <string name="search_none">No events found in the months saved on this device.</string>
 
     <!-- repeat editor (new events) -->
     <string name="repeat_title">Repeat</string>
@@ -298,7 +298,7 @@
     <string name="task_subtask_of">Subtask of: %1$s</string>
     <string name="task_read_only_note">Here you can tick a task off. Every other change is made in BookahTasks.</string>
     <string name="task_open_in_tasks">Open in BookahTasks</string>
-    <string name="task_tasks_missing">BookahTasks is not installed on this phone.</string>
+    <string name="task_tasks_missing">BookahTasks is not installed on this device.</string>
     <string name="task_late">Late</string>
     <string name="task_late_description">Late: the deadline has passed</string>
     <!-- Ticking a task off (Phase 4, slice 2) -->
@@ -340,4 +340,31 @@
         <item quantity="one">%1$d task</item>
         <item quantity="other">%1$d tasks</item>
     </plurals>
+
+    <string name="sign_in_browser_hint">Type the address of your Nextcloud. Its own sign-in page opens in the browser; this app never sees your password.</string>
+    <string name="sign_in_browser">Continue in the browser</string>
+    <string name="sign_in_waiting">Finish signing in on the page that opened in your browser, then come back here.</string>
+    <string name="sign_in_use_password">Use an app password instead</string>
+    <string name="sign_in_use_browser">Sign in with the browser instead</string>
+    <string name="err_no_nextcloud">There is no Nextcloud sign-in page at this address. Check the address, or use an app password.</string>
+    <string name="err_browser_timeout">The sign-in was not finished in time. Try again.</string>
+    <string name="jump_to_date">Jump to a date</string>
+    <string name="page_back">Previous</string>
+    <string name="page_on">Next</string>
+    <string name="event_duplicate">Duplicate</string>
+    <string name="event_deleted_bar">Event deleted</string>
+    <string name="delete_body_undo">It is deleted from Nextcloud. You can undo it right afterwards.</string>
+    <string name="undo_failed">The event could not be put back: it changed on the server, or the server refused it. If it is missing, look in the deleted items of Nextcloud Calendar.</string>
+    <string name="undo_offline">The server cannot be reached, so the event was not put back. If it is missing, look in the deleted items of Nextcloud Calendar.</string>
+    <string name="reminders_note_pc">Reminders ring on this PC while BookahCalendar is running, also when its window is closed and it waits next to the clock. Your phone rings for them too.</string>
+    <string name="pc">This PC</string>
+    <string name="pc_reminders">Reminders on this PC</string>
+    <string name="pc_reminders_hint">Turn this off if your phone is enough.</string>
+    <string name="pc_tray">Keep running when the window is closed</string>
+    <string name="pc_tray_hint">It waits next to the clock, so reminders can ring. Quit it from the menu there.</string>
+    <string name="pc_autostart">Start with Windows</string>
+    <string name="tray_open">Open BookahCalendar</string>
+    <string name="tray_quit">Quit</string>
+    <string name="reminder_open">Open</string>
+    <string name="reminder_dismiss">Dismiss</string>
 </resources>

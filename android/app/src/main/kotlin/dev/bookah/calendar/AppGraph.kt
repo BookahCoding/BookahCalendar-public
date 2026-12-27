@@ -1,22 +1,19 @@
 package dev.bookah.calendar
 
-import android.app.Application
-import android.content.Context
+import dev.bookah.calendar.data.CalendarStore
 import dev.bookah.calendar.data.Expander
 import dev.bookah.calendar.data.FeedStore
 import dev.bookah.calendar.data.FeedSync
 import dev.bookah.calendar.data.Http
-import dev.bookah.calendar.data.KeystoreVault
 import dev.bookah.calendar.data.SessionStore
-import dev.bookah.calendar.data.SqliteCalendarStore
 import dev.bookah.calendar.data.SyncEngine
+import dev.bookah.calendar.data.Vault
 import dev.bookah.calendar.data.VaultSessionStore
+import kotlinx.coroutines.sync.withLock
+import java.io.File
 
 /** The few long-lived objects of the app, created once. */
-class AppGraph(context: Context) {
-    val appContext: Context = context.applicationContext
-    val store = SqliteCalendarStore(context)
-    val vault = KeystoreVault(context)
+class AppGraph(val host: Host, val store: CalendarStore, val vault: Vault, val prefs: PrefsStore, files: File) {
     val sessions: SessionStore = VaultSessionStore(vault)
     val http = Http.newClient()
 
@@ -31,10 +28,9 @@ class AppGraph(context: Context) {
 
     /** One Nextcloud sync at a time, from the screen or from the background worker. */
     val syncLock = kotlinx.coroutines.sync.Mutex()
-    val prefs = PrefsStore(context)
     val feeds = FeedStore(vault)
     val weatherApi = dev.bookah.calendar.data.WeatherApi(http)
-    val weather = WeatherRepo(vault, java.io.File(context.filesDir, "weather.json"))
+    val weather = WeatherRepo(vault, File(files, "weather.json"))
     val feedSync = FeedSync(store, http)
 
     /**
@@ -48,21 +44,23 @@ class AppGraph(context: Context) {
         // shown calendars that hold events; task-only lists are left out entirely: only BookahTasks rings for tasks
         val sources = eventSources(usable, cals)
         val instances = expander.expand(sources, now - 86_400_000L, now + (AlarmPlanner.HORIZON_DAYS + 1) * 86_400_000L)
-        ReminderScheduler(appContext).reschedule(AlarmPlanner.plan(instances, now, java.time.ZoneId.systemDefault()))
+        host.scheduleReminders(AlarmPlanner.plan(instances, now, java.time.ZoneId.systemDefault()))
     }
-}
 
-class BookahApp : Application() {
+    /** One quiet refresh while no screen asks for it: Nextcloud, the reminders, then the feeds. Nothing when nobody is signed in. */
+    suspend fun backgroundRefresh() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (sessions.load() == null) return@withContext
+        // read again under the lock: a sign-out may have finished while this run waited, and must not be undone by it
+        syncLock.withLock { sessions.load()?.let { sync.sync(apiFactory(it)) } }
+        rescheduleReminders()      // the events may have changed while the app was closed
+        feedLock.withLock {
+            val list = feeds.load()
+            if (list.isNotEmpty()) feedSync.sync(list)
+        }
+    }
+
     companion object {
-        /** When MainActivity started to be created (SystemClock.elapsedRealtime); a background run that started the process earlier does not count. */
-        @Volatile var screenCreatedAt: Long = android.os.SystemClock.elapsedRealtime()
-    }
-
-    val graph: AppGraph by lazy { AppGraph(this) }
-
-    override fun onCreate() {
-        super.onCreate()
-        CrashLog.install(this)
-        RefreshWorker.schedule(this)      // KEEP: an existing schedule is left alone; with nobody signed in a run does nothing
+        /** When the screen started to be created; a background run that started the process earlier does not count. */
+        @Volatile var screenCreatedAt: Long = monotonicMs()
     }
 }

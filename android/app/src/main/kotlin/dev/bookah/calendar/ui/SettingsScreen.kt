@@ -35,17 +35,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import dev.bookah.calendar.LocalHost
+import dev.bookah.calendar.platform.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import dev.bookah.calendar.BuildConfig
-import dev.bookah.calendar.Reminder
-import dev.bookah.calendar.ReminderNotifier
-import dev.bookah.calendar.CrashLog
 import dev.bookah.calendar.R
 import dev.bookah.calendar.UiState
 import dev.bookah.calendar.design.Appearance
@@ -75,8 +69,8 @@ fun SettingsScreen(
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
-    val context = LocalContext.current
-    var crash by remember { mutableStateOf(CrashLog.read(context)) }
+    val host = LocalHost.current
+    var crash by remember { mutableStateOf(host.crashLog()) }
     Column(Modifier.fillMaxSize().safeDrawingPadding().background(MaterialTheme.colorScheme.background)) {
         AppTopBar(stringResource(R.string.settings), back = true, onNav = onBack)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -177,24 +171,21 @@ fun SettingsScreen(
 
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             Section(R.string.reminders)
-            var allowed by remember { mutableStateOf(ReminderNotifier.notificationsAllowed(context)) }
-            val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = ReminderNotifier.notificationsAllowed(context) }
+            var allowed by remember { mutableStateOf(host.remindersAllowed()) }
             Text(
                 stringResource(if (allowed) R.string.reminders_on else R.string.reminders_off),
                 style = MaterialTheme.typography.bodyMedium, color = if (allowed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
             )
-            Text(stringResource(R.string.reminders_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(if (host.isDesktop) R.string.reminders_note_pc else R.string.reminders_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!allowed) {
-                OutlinedButton({
-                    if (android.os.Build.VERSION.SDK_INT >= 33) askPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                    else context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
-                }) { Text(stringResource(R.string.reminders_allow)) }
+                dev.bookah.calendar.platform.AllowRemindersButton { allowed = host.remindersAllowed() }
             }
             OutlinedButton({
-                val now = System.currentTimeMillis()
-                ReminderNotifier.show(context, Reminder("test", now, context.getString(R.string.reminders_test_title), now + 3_600_000L, now + 7_200_000L, false, null), id = 424242)
-                allowed = ReminderNotifier.notificationsAllowed(context)
+                host.showTestReminder()
+                allowed = host.remindersAllowed()
             }) { Text(stringResource(R.string.reminders_test)) }
+
+            dev.bookah.calendar.platform.DeviceSettings()
 
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             Section(R.string.settings_account)
@@ -203,10 +194,10 @@ fun SettingsScreen(
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             Section(R.string.updates)
             Text(
-                if (BuildConfig.RELEASES_REPO.isBlank()) stringResource(R.string.updates_off) else stringResource(R.string.updates_on),
+                if (host.releasesRepo.isBlank()) stringResource(R.string.updates_off) else stringResource(R.string.updates_on),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (BuildConfig.RELEASES_REPO.isNotBlank()) {
+            if (host.releasesRepo.isNotBlank()) {
                 OutlinedButton(onCheckUpdates, enabled = !state.updateBusy) {
                     Text(stringResource(if (state.updateBusy) R.string.updates_checking else R.string.updates_check))
                 }
@@ -214,8 +205,7 @@ fun SettingsScreen(
                     is dev.bookah.calendar.data.UpdateResult.UpToDate -> Text(stringResource(R.string.updates_latest, u.version), style = MaterialTheme.typography.bodyMedium)
                     is dev.bookah.calendar.data.UpdateResult.Available -> {
                         Text(stringResource(R.string.updates_available, u.version), style = MaterialTheme.typography.bodyMedium)
-                        val ctx = LocalContext.current
-                        Button({ runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u.pageUrl))) } }) {
+                        Button({ host.openLink(u.pageUrl) }) {
                             Text(stringResource(R.string.updates_open))
                         }
                     }
@@ -238,13 +228,13 @@ fun SettingsScreen(
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             Section(R.string.about)
             MonthBanner(java.time.LocalDate.now().month, "BookahCalendar", height = 96.dp)
-            Text(stringResource(R.string.about_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.about_version, host.versionName), style = MaterialTheme.typography.bodyLarge)
             Text(stringResource(R.string.about_credits), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             var showLicences by remember { mutableStateOf(false) }
             TextButton({ showLicences = !showLicences }) { Text(stringResource(R.string.licences)) }
             if (showLicences) {
                 // the full licence texts (MIT, BSD-2-Clause, Apache-2.0) as the licences require
-                val text = remember { context.resources.openRawResource(R.raw.licenses).bufferedReader().use { it.readText() } }
+                val text = remember { host.licences() }
                 Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
@@ -253,7 +243,7 @@ fun SettingsScreen(
                 crash.ifBlank { stringResource(R.string.crash_none) }.take(4000),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (crash.isNotBlank()) TextButton({ CrashLog.clear(context); crash = "" }) { Text(stringResource(R.string.crash_clear)) }
+            if (crash.isNotBlank()) TextButton({ host.clearCrashLog(); crash = "" }) { Text(stringResource(R.string.crash_clear)) }
             Box(Modifier.size(24.dp))
         }
     }

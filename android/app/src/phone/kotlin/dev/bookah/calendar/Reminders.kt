@@ -84,7 +84,7 @@ object ReminderNotifier {
         else time.format(Instant.ofEpochMilli(r.startMs).atZone(zone)) + " – " + time.format(Instant.ofEpochMilli(r.endMs).atZone(zone))
         val text = listOfNotNull(when_, r.location?.takeIf { it.isNotBlank() }).joinToString(" · ")
         val open = PendingIntent.getActivity(
-            context, id, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            context, id, Intent(context, MainActivity::class.java).setAction("dev.bookah.calendar.OPEN_REMINDER").putExtra(MainActivity.REMINDER, r.key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val snoozeIntent = Intent(context, ReminderReceiver::class.java).setAction(ACTION_SNOOZE).setData(Uri.parse("bookah://snooze/" + Uri.encode(r.key)))

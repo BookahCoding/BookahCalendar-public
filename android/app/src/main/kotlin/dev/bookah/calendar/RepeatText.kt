@@ -1,6 +1,5 @@
 package dev.bookah.calendar
 
-import android.content.res.Resources
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import dev.bookah.calendar.data.RepeatInfo
@@ -16,12 +15,6 @@ interface Texts {
     val locale: Locale
     fun get(@StringRes id: Int, vararg args: Any): String
     fun plural(@PluralsRes id: Int, n: Int): String
-}
-
-class ResTexts(private val res: Resources) : Texts {
-    override val locale: Locale get() = res.configuration.locales[0]
-    override fun get(id: Int, vararg args: Any): String = res.getString(id, *args)
-    override fun plural(id: Int, n: Int): String = res.getQuantityString(id, n, n)
 }
 
 private val DAY_CODES = mapOf(

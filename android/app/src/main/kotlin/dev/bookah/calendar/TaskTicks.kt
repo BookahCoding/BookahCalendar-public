@@ -177,6 +177,9 @@ sealed interface TaskBar {
     /** "Task moved to <date> · Undo": [etag] is the server's ETag after the move, which the undo must still find; [date] the day it was given. */
     data class Moved(val href: String, val etag: String, val date: LocalDate, override val id: Long) : TaskBar
     data class Message(val note: TaskNote, override val id: Long) : TaskBar
+
+    /** "Event deleted · Undo". */
+    data class EventDeleted(val event: dev.bookah.calendar.data.DeletedEvent, override val id: Long) : TaskBar
 }
 
 /** One task write at a time: a second tap while one is saving does nothing. Used on the main thread only. */

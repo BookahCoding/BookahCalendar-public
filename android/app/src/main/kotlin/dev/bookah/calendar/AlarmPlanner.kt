@@ -10,6 +10,14 @@ data class Reminder(
     val key: String, val triggerAtMs: Long, val title: String, val startMs: Long, val endMs: Long, val allDay: Boolean, val location: String?,
 )
 
+/** Which event occurrence a reminder belongs to, from its [Reminder.key]: the event's address and the occurrence's own slot. Null for the test reminder. */
+fun reminderTarget(key: String): Pair<String, Long>? {
+    val parts = key.split('|')
+    if (parts.size < 3) return null
+    val start = parts[parts.size - 2].toLongOrNull() ?: return null
+    return parts.dropLast(2).joinToString("|") to start
+}
+
 /**
  * Decides which reminders the phone should have scheduled (docs/phase-4-design.md 2.8). Reminders live in the events themselves (VALARM); the phone
  * only turns the ones in the next [HORIZON_DAYS] days into alarms, at most [MAX_SCHEDULED] (the nearest ones: Android allows only a limited

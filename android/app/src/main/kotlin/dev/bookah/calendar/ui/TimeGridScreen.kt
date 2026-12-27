@@ -52,15 +52,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
+import dev.bookah.calendar.platform.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.bookah.calendar.Go
 import dev.bookah.calendar.MINUTES_PER_DAY
 import dev.bookah.calendar.R
 import dev.bookah.calendar.UiState
@@ -96,9 +99,12 @@ fun TimeGridScreen(
     onOpenEvent: (Instance) -> Unit,
     onNewAt: (LocalDate, Int) -> Unit,
     onOpenTask: (dev.bookah.calendar.data.TaskItem) -> Unit = {},
+    onGo: (Go.To) -> Unit = {},
+    onHourDp: (Float) -> Unit = {},
 ) {
     val zone = remember { ZoneId.systemDefault() }
-    val today = remember { LocalDate.now(zone) }
+    val today = rememberToday(zone)
+    var jumping by remember { mutableStateOf(false) }
     val first = state.days.firstOrNull()?.date ?: today
     val last = state.days.lastOrNull()?.date ?: today
     val align: LocalDate =
@@ -109,7 +115,7 @@ fun TimeGridScreen(
     val pager = rememberPagerState(initialPage = todayPage) { pageCount }
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
-    var hourDp by rememberSaveable { mutableFloatStateOf(56f) }
+    var hourDp by rememberSaveable { mutableFloatStateOf(state.prefs.hourDp.coerceIn(MIN_HOUR_DP, MAX_HOUR_DP)) }
     val colors = remember(state.calendars) { state.calendars.associateBy { it.id } }
     val density = LocalDensity.current
 
@@ -119,15 +125,36 @@ fun TimeGridScreen(
         scroll.scrollTo(with(density) { (hour * hourDp).dp.roundToPx() })
     }
 
+    // the chosen hour height is kept for the next time, once the fingers rest
+    LaunchedEffect(hourDp) { if (hourDp.toInt() != state.prefs.hourDp.toInt()) { delay(600); onHourDp(hourDp) } }
+    OnGo(state) { to ->
+        when (to) {
+            Go.Today -> pager.animateScrollToPage(todayPage)
+            is Go.Step -> pager.animateScrollToPage((pager.targetPage + to.pages).coerceIn(0, pageCount - 1))
+            is Go.Date -> pager.scrollToPage(Math.floorDiv(to.date.toEpochDay() - align.toEpochDay(), daysPerPage.toLong()).toInt().coerceIn(0, pageCount - 1))
+        }
+    }
+
     val shownFirst = align.plusDays(pager.currentPage.toLong() * daysPerPage)
+    if (jumping) JumpDialog(state, if (pager.currentPage == todayPage) today else shownFirst, onPick = { onGo(Go.Date(it)) }, onDismiss = { jumping = false })
     Column(Modifier.fillMaxSize().safeDrawingPadding().background(MaterialTheme.colorScheme.background)) {
         AppTopBar(
-            title = shownFirst.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) + " " + shownFirst.year, back = false, onNav = onMenu,
-            actions = { TextButton({ scope.launch { pager.animateScrollToPage(todayPage) } }) { Text(stringResource(R.string.today)) } },
+            title = shownFirst.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) + " " + shownFirst.year, back = false, onNav = onMenu, onTitle = { jumping = true },
+            actions = { PageButtons(onGo); TextButton({ scope.launch { pager.animateScrollToPage(todayPage) } }) { Text(stringResource(R.string.today)) } },
         )
         SyncStatusLine(state)
         Box(
             Modifier.fillMaxSize().pointerInput(Unit) {
+                // Ctrl and the mouse wheel do the same on Windows
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type != PointerEventType.Scroll || !event.keyboardModifiers.isCtrlPressed) continue
+                        hourDp = (hourDp * (1f - event.changes.first().scrollDelta.y * 0.08f)).coerceIn(MIN_HOUR_DP, MAX_HOUR_DP)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }.pointerInput(Unit) {
                 // two fingers change the hour height; one finger is left alone so scrolling and swiping keep working
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)

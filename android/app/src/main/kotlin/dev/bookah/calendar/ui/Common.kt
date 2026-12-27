@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
@@ -27,7 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
+import dev.bookah.calendar.platform.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,13 +45,20 @@ import java.time.ZoneId
 
 /** The top bar every screen shares: a menu button (or a back arrow on the day page), a title and actions (docs/design-spec.md 2.1). */
 @Composable
-fun AppTopBar(title: String, back: Boolean, onNav: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+fun AppTopBar(title: String, back: Boolean, onNav: () -> Unit, /** A tap on the title of a calendar view: jump to a date. */ onTitle: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onNav) {
+        if (back || !LocalSidebar.current) IconButton(onNav) {
             if (back) Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
             else Icon(Icons.Default.Menu, stringResource(R.string.menu))
         }
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val jump = stringResource(R.string.jump_to_date)
+        Row(
+            Modifier.weight(1f).then(if (onTitle != null) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = jump, onClick = onTitle) else Modifier).padding(horizontal = if (back) 0.dp else 4.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (onTitle != null) Icon(Icons.Default.ArrowDropDown, null)
+        }
         // the search button sits before the other actions on the main screens (not on the day page, which has a back arrow)
         LocalOpenSearch.current?.takeIf { !back }?.let { open -> IconButton(open) { Icon(Icons.Default.Search, stringResource(R.string.search)) } }
         actions()
@@ -81,6 +91,45 @@ fun rememberToday(zone: java.time.ZoneId): LocalDate {
         today = LocalDate.now(zone)
     }
     return today
+}
+
+/** The Windows program shows its sidebar all the time: then there is no menu button. */
+val LocalSidebar = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Runs [act] for every new [UiState.go], but not for one that was meant for the view shown before this one. */
+@Composable
+fun OnGo(state: dev.bookah.calendar.UiState, act: suspend (dev.bookah.calendar.Go.To) -> Unit) {
+    val first = androidx.compose.runtime.remember { state.go?.id }
+    androidx.compose.runtime.LaunchedEffect(state.go?.id) { state.go?.takeIf { it.id != first }?.let { act(it.to) } }
+}
+
+/** The buttons for one page back and on (Windows: a mouse cannot swipe). */
+@Composable
+fun PageButtons(onGo: (dev.bookah.calendar.Go.To) -> Unit) {
+    if (!dev.bookah.calendar.LocalHost.current.isDesktop) return
+    IconButton({ onGo(dev.bookah.calendar.Go.Step(-1)) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.page_back)) }
+    IconButton({ onGo(dev.bookah.calendar.Go.Step(1)) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.page_on)) }
+}
+
+/** The date picker behind the title of every calendar view. Only days the app has loaded can be chosen. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun JumpDialog(state: dev.bookah.calendar.UiState, start: LocalDate, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
+    val first = state.days.firstOrNull()?.date ?: return
+    val last = state.days.last().date
+    fun day(ms: Long) = LocalDate.ofEpochDay(Math.floorDiv(ms, 86_400_000L))      // the picker's millis are UTC midnight of the date
+    val st = androidx.compose.material3.rememberDatePickerState(
+        initialSelectedDateMillis = start.coerceIn(first, last).toEpochDay() * 86_400_000L, yearRange = first.year..last.year,
+        selectableDates = object : androidx.compose.material3.SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = day(utcTimeMillis) in first..last
+            override fun isSelectableYear(year: Int) = year in first.year..last.year
+        },
+    )
+    androidx.compose.material3.DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { androidx.compose.material3.TextButton({ st.selectedDateMillis?.let { onPick(day(it)) }; onDismiss() }) { Text(stringResource(R.string.event_ok)) } },
+        dismissButton = { androidx.compose.material3.TextButton(onDismiss) { Text(stringResource(R.string.event_cancel)) } },
+    ) { androidx.compose.material3.DatePicker(st, title = { Text(stringResource(R.string.jump_to_date), Modifier.padding(start = 24.dp, top = 16.dp)) }) }
 }
 
 /** Opens the search page; provided once by the main activity so every main screen's top bar can show the search button. */
@@ -122,8 +171,4 @@ fun NewEventButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 
 /** The words of the app in the current language, for code that is not a composable. */
 @Composable
-fun rememberTexts(): dev.bookah.calendar.Texts {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    return androidx.compose.runtime.remember(configuration) { dev.bookah.calendar.ResTexts(context.resources) }
-}
+fun rememberTexts(): dev.bookah.calendar.Texts = dev.bookah.calendar.platform.appTexts()

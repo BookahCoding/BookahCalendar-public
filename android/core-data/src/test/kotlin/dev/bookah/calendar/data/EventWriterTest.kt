@@ -195,4 +195,43 @@ class EventWriterTest {
         calendar()
         assertEquals(WriteResult.Gone, writer.update("/cal/a/none.ics", EventEdit(title = "x")))
     }
+
+    // ---- undo of a delete
+
+    @Test fun aDeletedEventComesBackAsANewFileWithTheSameContent() = runTest {
+        val cal = calendar()
+        val href = created(cal)
+        val before = store.objectByHref(href)!!.ics
+        assertEquals(WriteResult.Saved(href), writer.delete(href))
+        server.log.clear()
+        val back = writer.restore(DeletedEvent(cal, href, before, etagAfter = null)) as WriteResult.Saved
+        assertEquals(listOf("PUT If-None-Match:*"), server.log)
+        assertTrue(back.href != href && back.href.startsWith("/cal/a/"))
+        assertEquals(before, server.objects[back.href]!!.ics)
+        assertEquals(before, store.objectByHref(back.href)!!.ics)
+    }
+
+    @Test fun aDeletedOccurrenceComesBackUnlessTheEventChangedSince() = runTest {
+        val cal = calendar()
+        val href = created(cal)
+        val before = store.objectByHref(href)!!.ics
+        writer.update(href, EventEdit(title = "shorter"))
+        val after = store.objectByHref(href)!!.etag
+        assertEquals(WriteResult.Saved(href), writer.restore(DeletedEvent(cal, href, before, etagAfter = after)))
+        assertEquals(before, server.objects[href]!!.ics)
+        // the same undo again: the event is no longer the one the delete left behind
+        assertFalse(writer.restore(DeletedEvent(cal, href, before, etagAfter = after)) is WriteResult.Saved)
+        assertEquals(before, server.objects[href]!!.ics)
+    }
+
+    @Test fun nothingIsPutBackIntoACalendarThatIsReadOnlyNow() = runTest {
+        val cal = calendar()
+        val href = created(cal)
+        val before = store.objectByHref(href)!!.ics
+        writer.delete(href)
+        calendar(canWrite = false)
+        server.log.clear()
+        assertTrue(writer.restore(DeletedEvent(cal, href, before, null)) is WriteResult.Refused)
+        assertTrue(server.log.isEmpty())
+    }
 }
